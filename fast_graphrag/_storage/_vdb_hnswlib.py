@@ -65,7 +65,10 @@ class HNSWVectorStorage(BaseVectorStorage[GTId, GTEmbedding]):
         self._index.add_items(data=embeddings, ids=ids, num_threads=self.config.num_threads)
 
     async def get_knn(
-        self, embeddings: Iterable[GTEmbedding], top_k: int
+        self, 
+        embeddings: Iterable[GTEmbedding], 
+        top_k: int,
+        metadata_filters: Optional[List[Any]] = None
     ) -> Tuple[Iterable[Iterable[GTId]], npt.NDArray[TScore]]:
         if self.size == 0:
             empty_list: List[List[GTId]] = []
@@ -77,13 +80,55 @@ class HNSWVectorStorage(BaseVectorStorage[GTId, GTEmbedding]):
         if top_k > self.config.ef_search:
             self._index.set_ef(top_k)
 
+        # If we have metadata filters, we need to fetch more candidates and then filter
+        search_k = top_k
+        if metadata_filters:
+            # Fetch more candidates to account for filtering
+            search_k = min(top_k * 10, self.size)
+            if search_k > self.config.ef_search:
+                self._index.set_ef(search_k)
+
         # distances is [0, 2] (best, worst)
-        ids, distances = self._index.knn_query(data=embeddings, k=top_k, num_threads=self.config.num_threads)
+        ids, distances = self._index.knn_query(data=embeddings, k=search_k, num_threads=self.config.num_threads)
+
+        # Apply metadata filters if provided
+        if metadata_filters:
+            from fast_graphrag._models import evaluate_metadata_filters
+            
+            filtered_ids = []
+            filtered_distances = []
+            
+            for id_row, dist_row in zip(ids, distances):
+                filtered_id_row = []
+                filtered_dist_row = []
+                
+                for idx, distance in zip(id_row, dist_row):
+                    item_metadata = self._metadata.get(idx, {})
+                    if evaluate_metadata_filters(item_metadata, metadata_filters):
+                        filtered_id_row.append(idx)
+                        filtered_dist_row.append(distance)
+                        if len(filtered_id_row) >= top_k:
+                            break
+                
+                # Pad with -1 if we don't have enough results after filtering
+                while len(filtered_id_row) < top_k:
+                    filtered_id_row.append(-1)
+                    filtered_dist_row.append(2.0)  # worst possible distance
+                
+                filtered_ids.append(filtered_id_row)
+                filtered_distances.append(filtered_dist_row)
+            
+            ids = np.array(filtered_ids)
+            distances = np.array(filtered_distances)
 
         return ids, 1.0 - np.array(distances, dtype=TScore) * 0.5
 
     async def score_all(
-        self, embeddings: Iterable[GTEmbedding], top_k: int = 1, threshold: Optional[float] = None
+        self, 
+        embeddings: Iterable[GTEmbedding], 
+        top_k: int = 1, 
+        threshold: Optional[float] = None,
+        metadata_filters: Optional[List[Any]] = None
     ) -> csr_matrix:
         if not isinstance(embeddings, np.ndarray):
             embeddings = np.array(list(embeddings), dtype=np.float32)
@@ -96,11 +141,34 @@ class HNSWVectorStorage(BaseVectorStorage[GTId, GTEmbedding]):
         if top_k > self.config.ef_search:
             self._index.set_ef(top_k)
 
+        # If we have metadata filters, we need to fetch more candidates
+        search_k = top_k
+        if metadata_filters:
+            search_k = min(top_k * 10, self.size)
+            if search_k > self.config.ef_search:
+                self._index.set_ef(search_k)
+
         # distances is [0, 2] (best, worst)
-        ids, distances = self._index.knn_query(data=embeddings, k=top_k, num_threads=self.config.num_threads)
+        ids, distances = self._index.knn_query(data=embeddings, k=search_k, num_threads=self.config.num_threads)
 
         ids = np.array(ids)
         scores = 1.0 - np.array(distances, dtype=TScore) * 0.5
+
+        # Apply metadata filters if provided
+        if metadata_filters:
+            from fast_graphrag._models import evaluate_metadata_filters
+            
+            # Create a mask for items that pass the filter
+            mask = np.zeros_like(ids, dtype=bool)
+            for i in range(ids.shape[0]):
+                for j in range(ids.shape[1]):
+                    idx = ids[i, j]
+                    item_metadata = self._metadata.get(idx, {})
+                    if evaluate_metadata_filters(item_metadata, metadata_filters):
+                        mask[i, j] = True
+            
+            # Zero out scores for filtered items
+            scores[~mask] = 0
 
         if threshold is not None:
             scores[scores < threshold] = 0
@@ -109,8 +177,14 @@ class HNSWVectorStorage(BaseVectorStorage[GTId, GTEmbedding]):
         flattened_ids = ids.ravel()
         flattened_scores = scores.ravel()
 
+        # Filter out zero scores
+        nonzero_mask = flattened_scores > 0
+        flattened_ids = flattened_ids[nonzero_mask]
+        flattened_scores = flattened_scores[nonzero_mask]
+        row_indices = np.repeat(np.arange(len(ids)), ids.shape[1])[nonzero_mask]
+
         scores = csr_matrix(
-            (flattened_scores, (np.repeat(np.arange(len(ids)), top_k), flattened_ids)),
+            (flattened_scores, (row_indices, flattened_ids)),
             shape=(len(ids), self.size),
         )
 

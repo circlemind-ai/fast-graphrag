@@ -127,7 +127,10 @@ class BaseStateManagerService(Generic[GTNode, GTEdge, GTHash, GTChunk, GTId, GTE
         raise NotImplementedError
 
     async def get_context(
-        self, query: str, entities: Dict[str, List[str]]
+        self, 
+        query: str, 
+        entities: Dict[str, List[str]],
+        metadata_filters: Optional[List[any]] = None
     ) -> Optional[TContext[GTNode, GTEdge, GTHash, GTChunk]]:
         """Retrieve relevant state from the storage."""
         raise NotImplementedError

@@ -1,6 +1,6 @@
 """Top-level package for GraphRAG."""
 
-__all__ = ["GraphRAG", "QueryParam"]
+__all__ = ["GraphRAG", "QueryParam", "FilterOperator", "MetadataFilter"]
 
 from dataclasses import dataclass, field
 from typing import Type
@@ -8,6 +8,7 @@ from typing import Type
 from fast_graphrag._llm import DefaultEmbeddingService, DefaultLLMService
 from fast_graphrag._llm._base import BaseEmbeddingService
 from fast_graphrag._llm._llm_openai import BaseLLMService
+from fast_graphrag._models import FilterOperator, MetadataFilter
 from fast_graphrag._policies._base import BaseGraphUpsertPolicy
 from fast_graphrag._policies._graph_upsert import (
     DefaultGraphUpsertPolicy,

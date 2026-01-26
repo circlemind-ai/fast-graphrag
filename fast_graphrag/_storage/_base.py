@@ -170,7 +170,10 @@ class BaseVectorStorage(BaseStorage, Generic[GTId, GTEmbedding]):
         raise NotImplementedError
 
     async def get_knn(
-        self, embeddings: Iterable[GTEmbedding], top_k: int
+        self, 
+        embeddings: Iterable[GTEmbedding], 
+        top_k: int,
+        metadata_filters: Optional[List[Any]] = None
     ) -> Tuple[Iterable[Iterable[GTId]], Iterable[Iterable[TScore]]]:
         raise NotImplementedError
 
@@ -183,7 +186,11 @@ class BaseVectorStorage(BaseStorage, Generic[GTId, GTEmbedding]):
         raise NotImplementedError
 
     async def score_all(
-        self, embeddings: Iterable[GTEmbedding], top_k: int = 1, threshold: Optional[float] = None
+        self, 
+        embeddings: Iterable[GTEmbedding], 
+        top_k: int = 1, 
+        threshold: Optional[float] = None,
+        metadata_filters: Optional[List[Any]] = None
     ) -> csr_matrix:
         """Score all embeddings against the given queries.
 

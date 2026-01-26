@@ -83,6 +83,14 @@ class DefaultStateManagerService(BaseStateManagerService[TEntity, TRelation, THa
         nodes: Iterable[List[TEntity]]
         edges: Iterable[List[TRelation]]
 
+        # Flatten documents to collect metadata
+        flattened_chunks = [chunk for chunks in documents for chunk in chunks]
+        
+        # Collect unique metadata from chunks (merge metadata from multiple chunks)
+        chunk_metadata_map = {}
+        for chunk in flattened_chunks:
+            chunk_metadata_map[chunk.id] = chunk.metadata
+
         # STEP: Extracting subgraphs
         async def _get_graphs(
             fgraph: asyncio.Future[Optional[BaseGraphStorage[TEntity, TRelation, TId]]],
@@ -125,7 +133,39 @@ class DefaultStateManagerService(BaseStateManagerService[TEntity, TRelation, THa
         # Insert entities in entity_storage
         embeddings = await self.embedding_service.encode(texts=[d.to_str() for _, d in upserted_nodes])
         progress_bar.update(1)
-        await self.entity_storage.upsert(ids=(i for i, _ in upserted_nodes), embeddings=embeddings)
+        
+        # Collect metadata for each entity from the chunks they were extracted from
+        # For each entity, we merge metadata from all chunks that mention it
+        entity_metadata_list = []
+        for _, entity in upserted_nodes:
+            # Collect metadata from all edges (relationships) that involve this entity
+            # Since relationships have chunk IDs, we can trace back to chunk metadata
+            entity_meta = {}
+            
+            # Get edges for this entity and collect chunk metadata
+            edges_for_entity = [edge for edge_list in edges for edge in edge_list 
+                              if edge.source == entity.name or edge.target == entity.name]
+            
+            if edges_for_entity:
+                # Collect unique chunk IDs from all relationships
+                chunk_ids = set()
+                for edge in edges_for_entity:
+                    if edge.chunks:
+                        chunk_ids.update(edge.chunks)
+                
+                # Merge metadata from all related chunks
+                for chunk_id in chunk_ids:
+                    if chunk_id in chunk_metadata_map:
+                        # Merge metadata (later entries override earlier ones for conflicts)
+                        entity_meta.update(chunk_metadata_map[chunk_id])
+            
+            entity_metadata_list.append(entity_meta)
+        
+        await self.entity_storage.upsert(
+            ids=(i for i, _ in upserted_nodes), 
+            embeddings=embeddings,
+            metadata=entity_metadata_list
+        )
         progress_bar.update(1)
 
         # STEP: Entity deduplication
@@ -177,13 +217,15 @@ class DefaultStateManagerService(BaseStateManagerService[TEntity, TRelation, THa
         # STEP: Save chunks
         # Insert chunks in chunk_storage
         progress_bar.set_description("Building... [saving chunks]")
-        flattened_chunks = [chunk for chunks in documents for chunk in chunks]
         await self.chunk_storage.upsert(keys=[chunk.id for chunk in flattened_chunks], values=flattened_chunks)
         progress_bar.update(1)
         progress_bar.set_description("Building [done]")
 
     async def get_context(
-        self, query: str, entities: Dict[str, List[str]]
+        self, 
+        query: str, 
+        entities: Dict[str, List[str]],
+        metadata_filters: Optional[List[Any]] = None
     ) -> Optional[TContext[TEntity, TRelation, THash, TChunk]]:
         if self.entity_storage.size == 0:
             return None
@@ -199,11 +241,15 @@ class DefaultStateManagerService(BaseStateManagerService[TEntity, TRelation, THa
                     query_embeddings=query_embeddings[: len(entities["named"])],
                     top_k=1,
                     threshold=self.query_similarity_score_threshold,
+                    metadata_filters=metadata_filters,
                 )
                 entity_scores.append(vdb_entity_scores_by_named_entity)
 
             vdb_entity_scores_by_generic_entity_and_query = await self._score_entities_by_vectordb(
-                query_embeddings=query_embeddings[len(entities["named"]) :], top_k=20, threshold=0.5
+                query_embeddings=query_embeddings[len(entities["named"]) :], 
+                top_k=20, 
+                threshold=0.5,
+                metadata_filters=metadata_filters
             )
             entity_scores.append(vdb_entity_scores_by_generic_entity_and_query)
 
@@ -264,7 +310,11 @@ class DefaultStateManagerService(BaseStateManagerService[TEntity, TRelation, THa
         raise NotImplementedError
 
     async def _score_entities_by_vectordb(
-        self, query_embeddings: Iterable[TEmbedding], top_k: int = 1, threshold: Optional[float] = None
+        self, 
+        query_embeddings: Iterable[TEmbedding], 
+        top_k: int = 1, 
+        threshold: Optional[float] = None,
+        metadata_filters: Optional[List[Any]] = None
     ) -> csr_matrix:
         # TODO: check this
         # if top_k != 1:
@@ -273,7 +323,10 @@ class DefaultStateManagerService(BaseStateManagerService[TEntity, TRelation, THa
             raise NotImplementedError("Node specificity is not supported yet.")
 
         all_entity_probs_by_query_entity = await self.entity_storage.score_all(
-            np.array(query_embeddings), top_k=top_k, threshold=threshold
+            np.array(query_embeddings), 
+            top_k=top_k, 
+            threshold=threshold,
+            metadata_filters=metadata_filters
         )  # (#query_entities, #all_entities)
 
         # TODO: if top_k > 1, we need to aggregate the scores here
