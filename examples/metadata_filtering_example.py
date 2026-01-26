@@ -10,7 +10,10 @@ import instructor
 from fast_graphrag import GraphRAG, FilterOperator, MetadataFilter
 from fast_graphrag._llm import OpenAILLMService, OpenAIEmbeddingService
 import truststore
+from dotenv import load_dotenv
 truststore.inject_into_ssl()
+load_dotenv()
+
 
 # Example metadata filters:
 
