@@ -29,6 +29,7 @@ class QueryParam:
     entities_max_tokens: int = field(default=4000)
     relations_max_tokens: int = field(default=3000)
     chunks_max_tokens: int = field(default=9000)
+    metadata_filters: Optional[List[Any]] = field(default=None)
 
 
 @dataclass
@@ -182,7 +183,11 @@ class BaseGraphRAG(Generic[GTEmbedding, GTHash, GTChunk, GTNode, GTEdge, GTId]):
         )
 
         # Retrieve relevant state
-        context = await self.state_manager.get_context(query=query, entities=extracted_entities)
+        context = await self.state_manager.get_context(
+            query=query, 
+            entities=extracted_entities,
+            metadata_filters=params.metadata_filters
+        )
         if context is None:
             return TQueryResponse[GTNode, GTEdge, GTHash, GTChunk](
                 response=PROMPTS["fail_response"], context=TContext([], [], [])

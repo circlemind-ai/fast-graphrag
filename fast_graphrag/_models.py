@@ -3,6 +3,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 from pydantic._internal import _model_construction
+from enum import Enum
 
 ####################################################################################################
 # LLM Models
@@ -115,3 +116,87 @@ class TQueryEntities(BaseModel):
     # @classmethod
     # def uppercase_generic(cls, value: List[str]):
     #     return [e.upper() for e in value] if value else value
+
+
+####################################################################################################
+# Metadata Filter Models
+####################################################################################################
+
+
+class FilterOperator(str, Enum):
+    """Supported metadata filter operators"""
+    EQUALS = "eq"
+    NOT_EQUALS = "ne"
+    IN = "in"
+    NOT_IN = "not_in"
+    GREATER_THAN = "gt"
+    LESS_THAN = "lt"
+    GREATER_EQUAL = "gte"
+    LESS_EQUAL = "lte"
+    CONTAINS = "contains"
+    EXISTS = "exists"
+
+
+class MetadataFilter(BaseModel):
+    """Represents a single metadata filter condition"""
+    field: str = Field(..., description="The metadata field to filter on")
+    operator: FilterOperator = Field(..., description="The comparison operator to use")
+    value: Any = Field(default=None, description="The value to compare against (not needed for EXISTS operator)")
+    
+    class Config:
+        use_enum_values = True
+
+    def evaluate(self, metadata: Dict[str, Any]) -> bool:
+        """Evaluate this filter against a metadata dictionary.
+        
+        Args:
+            metadata: The metadata dictionary to test
+            
+        Returns:
+            True if the metadata passes the filter, False otherwise
+        """
+        field_value = metadata.get(self.field)
+        
+        if self.operator == FilterOperator.EXISTS:
+            return self.field in metadata
+        
+        # For all other operators, if field doesn't exist, return False
+        if self.field not in metadata:
+            return False
+        
+        if self.operator == FilterOperator.EQUALS:
+            return field_value == self.value
+        elif self.operator == FilterOperator.NOT_EQUALS:
+            return field_value != self.value
+        elif self.operator == FilterOperator.IN:
+            return field_value in self.value if isinstance(self.value, (list, tuple, set)) else False
+        elif self.operator == FilterOperator.NOT_IN:
+            return field_value not in self.value if isinstance(self.value, (list, tuple, set)) else True
+        elif self.operator == FilterOperator.GREATER_THAN:
+            return field_value > self.value
+        elif self.operator == FilterOperator.LESS_THAN:
+            return field_value < self.value
+        elif self.operator == FilterOperator.GREATER_EQUAL:
+            return field_value >= self.value
+        elif self.operator == FilterOperator.LESS_EQUAL:
+            return field_value <= self.value
+        elif self.operator == FilterOperator.CONTAINS:
+            return self.value in field_value if isinstance(field_value, (str, list, tuple)) else False
+        
+        return False
+
+
+def evaluate_metadata_filters(metadata: Dict[str, Any], filters: Optional[List[MetadataFilter]]) -> bool:
+    """Evaluate multiple filters against metadata (AND logic).
+    
+    Args:
+        metadata: The metadata dictionary to test
+        filters: List of filters to evaluate (all must pass)
+        
+    Returns:
+        True if metadata passes all filters, False otherwise
+    """
+    if not filters:
+        return True
+    
+    return all(f.evaluate(metadata) for f in filters)

@@ -135,3 +135,294 @@ The fastest and most reliable way to get started with Fast GraphRAG is using our
 </h1>
 
 To learn more about our managed service, [book a demo](https://circlemind.co/demo) or see our [docs](https://docs.circlemind.co/quickstart).
+
+
+# Metadata Filtering in fast-graphrag
+
+## Overview
+
+Metadata filtering allows you to filter query results based on document and chunk-level metadata. This feature enables you to narrow down search results to specific subsets of your data based on attributes like date ranges, categories, authors, or any custom metadata fields.
+
+## How It Works
+
+### Metadata Flow
+
+1. **Document Level**: When inserting documents, you provide metadata as a dictionary
+2. **Chunk Level**: During chunking, metadata is automatically inherited from documents to chunks
+3. **Entity Level**: When entities are extracted from chunks, they inherit the metadata from their source chunks
+4. **Query Time**: Filters are applied during vector search to only return entities matching the criteria
+
+### Architecture
+
+```
+Document (with metadata)
+    ↓ (chunking)
+Chunks (inherit metadata)
+    ↓ (entity extraction)
+Entities (inherit chunk metadata)
+    ↓ (vector search with filters)
+Filtered Results
+```
+
+## Usage
+
+### Basic Example
+
+```python
+from fast_graphrag import GraphRAG, FilterOperator, MetadataFilter, QueryParam
+
+# Initialize GraphRAG
+grag = GraphRAG(
+    working_dir="./workspace",
+    domain="Document Analysis",
+    example_queries="What documents are available?",
+    entity_types=["DOCUMENT", "AUTHOR", "TOPIC"]
+)
+
+# Insert documents with metadata
+documents = [
+    "Document content 1...",
+    "Document content 2...",
+]
+
+metadata = [
+    {"year": 2020, "category": "research", "author": "John Doe"},
+    {"year": 2021, "category": "tutorial", "author": "Jane Smith"},
+]
+
+await grag.async_insert(documents, metadata=metadata)
+
+# Query with metadata filters
+filters = [
+    MetadataFilter(field="year", operator=FilterOperator.GREATER_THAN, value=2020),
+    MetadataFilter(field="category", operator=FilterOperator.EQUALS, value="tutorial")
+]
+
+params = QueryParam(metadata_filters=filters)
+response = await grag.async_query("What information is available?", params=params)
+```
+
+## Filter Operators
+
+### Comparison Operators
+
+- **EQUALS** (`eq`): Field equals value
+  ```python
+  MetadataFilter(field="status", operator=FilterOperator.EQUALS, value="published")
+  ```
+
+- **NOT_EQUALS** (`ne`): Field does not equal value
+  ```python
+  MetadataFilter(field="status", operator=FilterOperator.NOT_EQUALS, value="draft")
+  ```
+
+- **GREATER_THAN** (`gt`): Field is greater than value
+  ```python
+  MetadataFilter(field="year", operator=FilterOperator.GREATER_THAN, value=2020)
+  ```
+
+- **LESS_THAN** (`lt`): Field is less than value
+  ```python
+  MetadataFilter(field="year", operator=FilterOperator.LESS_THAN, value=2025)
+  ```
+
+- **GREATER_EQUAL** (`gte`): Field is greater than or equal to value
+  ```python
+  MetadataFilter(field="rating", operator=FilterOperator.GREATER_EQUAL, value=4.0)
+  ```
+
+- **LESS_EQUAL** (`lte`): Field is less than or equal to value
+  ```python
+  MetadataFilter(field="price", operator=FilterOperator.LESS_EQUAL, value=100.0)
+  ```
+
+### Collection Operators
+
+- **IN**: Field value is in the provided list
+  ```python
+  MetadataFilter(field="category", operator=FilterOperator.IN, value=["tech", "science", "ai"])
+  ```
+
+- **NOT_IN**: Field value is not in the provided list
+  ```python
+  MetadataFilter(field="status", operator=FilterOperator.NOT_IN, value=["archived", "deleted"])
+  ```
+
+### String Operators
+
+- **CONTAINS**: Value is contained in the field (works for strings, lists, tuples)
+  ```python
+  MetadataFilter(field="tags", operator=FilterOperator.CONTAINS, value="python")
+  ```
+
+### Existence Operators
+
+- **EXISTS**: Checks if the field exists in metadata
+  ```python
+  MetadataFilter(field="verified", operator=FilterOperator.EXISTS, value=None)
+  ```
+
+## Multiple Filters (AND Logic)
+
+All filters in a list are combined with AND logic, meaning all conditions must be met:
+
+```python
+filters = [
+    MetadataFilter(field="year", operator=FilterOperator.GREATER_THAN, value=2020),
+    MetadataFilter(field="year", operator=FilterOperator.LESS_THAN, value=2024),
+    MetadataFilter(field="category", operator=FilterOperator.EQUALS, value="research")
+]
+# Returns only items where: year > 2020 AND year < 2024 AND category == "research"
+```
+
+## Complete Example: Book Library
+
+```python
+import asyncio
+from fast_graphrag import GraphRAG, FilterOperator, MetadataFilter, QueryParam
+
+async def main():
+    # Initialize
+    grag = GraphRAG(
+        working_dir="./book_library",
+        domain="Literature Analysis",
+        example_queries="What books discuss specific themes?",
+        entity_types=["BOOK", "AUTHOR", "CHARACTER", "THEME"]
+    )
+    
+    # Insert books with rich metadata
+    books = [
+        "Pride and Prejudice explores themes of love, class, and society in Regency England.",
+        "1984 depicts a dystopian future with totalitarian surveillance and thought control.",
+        "To Kill a Mockingbird addresses racial injustice in the American South."
+    ]
+    
+    metadata = [
+        {
+            "title": "Pride and Prejudice",
+            "author": "Jane Austen",
+            "year": 1813,
+            "genre": "romance",
+            "setting": "England",
+            "themes": ["love", "class", "marriage"]
+        },
+        {
+            "title": "1984",
+            "author": "George Orwell",
+            "year": 1949,
+            "genre": "dystopian",
+            "setting": "Oceania",
+            "themes": ["surveillance", "totalitarianism", "freedom"]
+        },
+        {
+            "title": "To Kill a Mockingbird",
+            "author": "Harper Lee",
+            "year": 1960,
+            "genre": "drama",
+            "setting": "Alabama",
+            "themes": ["justice", "racism", "morality"]
+        }
+    ]
+    
+    await grag.async_insert(books, metadata=metadata)
+    
+    # Query 1: 19th century books
+    filters = [
+        MetadataFilter(field="year", operator=FilterOperator.GREATER_EQUAL, value=1800),
+        MetadataFilter(field="year", operator=FilterOperator.LESS_THAN, value=1900)
+    ]
+    params = QueryParam(metadata_filters=filters)
+    response = await grag.async_query("What themes are explored?", params=params)
+    print(f"19th Century Books:\n{response.response}\n")
+    
+    # Query 2: Books about specific themes
+    filters = [
+        MetadataFilter(field="themes", operator=FilterOperator.CONTAINS, value="justice")
+    ]
+    params = QueryParam(metadata_filters=filters)
+    response = await grag.async_query("Tell me about the books", params=params)
+    print(f"Books about Justice:\n{response.response}\n")
+    
+    # Query 3: Books by setting
+    filters = [
+        MetadataFilter(field="setting", operator=FilterOperator.EQUALS, value="England")
+    ]
+    params = QueryParam(metadata_filters=filters)
+    response = await grag.async_query("What books are there?", params=params)
+    print(f"Books set in England:\n{response.response}\n")
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+## Performance Considerations
+
+1. **Filtering Overhead**: When filters are applied, the system fetches 10x more candidates from the vector store to account for filtering, then applies filters to return the requested number of results.
+
+2. **Metadata Storage**: Metadata is stored alongside embeddings in the vector storage, so there's minimal overhead for storing and retrieving metadata.
+
+3. **Filter Selectivity**: More selective filters (fewer results) are processed more efficiently than filters that match most documents.
+
+## Best Practices
+
+1. **Consistent Metadata Schema**: Use consistent field names and types across all documents
+2. **Index Important Fields**: Design your metadata schema with filtering in mind
+3. **Combine Semantic + Metadata**: Use both semantic search and metadata filtering for best results
+4. **Test Filter Performance**: Monitor query performance when using multiple filters
+
+## Limitations
+
+1. **AND Logic Only**: Currently only supports AND logic between multiple filters (no OR support)
+2. **No Nested Filters**: Filters work on top-level metadata fields only
+3. **Type Matching**: Comparison operators require compatible types (e.g., can't compare string to number)
+
+## Troubleshooting
+
+**No results returned with filters:**
+- Verify metadata is being stored correctly during insert
+- Check that filter field names match metadata keys exactly
+- Ensure filter values match the data types in metadata
+
+**Unexpected results:**
+- Remember all filters use AND logic
+- Check if metadata was properly inherited from documents to chunks
+
+## API Reference
+
+### MetadataFilter
+
+```python
+class MetadataFilter(BaseModel):
+    field: str          # The metadata field to filter on
+    operator: FilterOperator  # The comparison operator
+    value: Any         # The value to compare (not needed for EXISTS)
+```
+
+### FilterOperator
+
+```python
+class FilterOperator(str, Enum):
+    EQUALS = "eq"
+    NOT_EQUALS = "ne"
+    IN = "in"
+    NOT_IN = "not_in"
+    GREATER_THAN = "gt"
+    LESS_THAN = "lt"
+    GREATER_EQUAL = "gte"
+    LESS_EQUAL = "lte"
+    CONTAINS = "contains"
+    EXISTS = "exists"
+```
+
+### QueryParam
+
+```python
+@dataclass
+class QueryParam:
+    with_references: bool = False
+    only_context: bool = False
+    entities_max_tokens: int = 4000
+    relations_max_tokens: int = 3000
+    chunks_max_tokens: int = 9000
+    metadata_filters: Optional[List[MetadataFilter]] = None  # NEW
+```
